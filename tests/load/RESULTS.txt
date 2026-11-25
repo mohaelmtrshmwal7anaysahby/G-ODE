@@ -1,0 +1,49 @@
+Load test · database pool 15 connections (like Supabase free) · flashSale, day5000, visitors, spike, campusWifi, abuse
+
+flashSale
+    1,000 buyers at once: 100 placed, 900 told sold out, 0 other · 4124 ms total · p95 3975 ms
+  ✓ exactly 100 orders for 100 pieces (no overselling)
+  ✓ every other buyer gets a clear sold-out answer (no errors)
+  ✓ stock ends at exactly 0, never below
+  ✓ 100 orders = 100 stored receipts = 100 sold (no stray files, no lost orders)
+  ✓ edition numbers 1–100, each used once
+    (4.5 s)
+
+day5000
+    5,000 orders in 10.9 s (460 orders/s) · p50 125 ms · p95 180 ms
+  ✓ all 5,000 orders placed (5000)
+  ✓ database holds 5,000 orders, 5,000 lines, 5,000 receipts (none lost)
+  ✓ stock went down by exactly 5,000
+  ✓ every sampled order can be tracked (100 checked)
+    admin order list with 5,000 orders: 137 ms
+  ✓ admin page still loads fast with 5,000 orders
+  ✓ 5,000 Telegram alerts queued, none dropped
+    (11.6 s)
+
+visitors
+    10,000 visitors + 300 orders in 60.0 s · 30000 requests · p50 2 ms · p95 3 ms · p99 34 ms
+  ✓ no failed page requests (0)
+  ✓ 95% of requests answered in under 1 s
+  ✓ orders during the rush all placed (300/300)
+  ✓ all 20,000 page counters stored (20000)
+    (60.5 s)
+
+spike
+    2,000 at the same instant: 2327 ms total · p95 2249 ms
+  ✓ all 2,000 got the product list (0 failed)
+    (2.7 s)
+
+campusWifi
+  ✓ one shared address: 300 orders go through, then "try again in a few minutes" (300 ok, 20 limited)
+  ✓ the same phone: 3 orders a day, the 4th is refused
+  ✓ 10 orders from one phone at the same instant: still exactly 3 accepted
+    (1.4 s)
+
+abuse
+  ✓ all hostile/broken orders refused with a clear message (200)
+  ✓ garbage bodies refused (400)
+  ✓ no orders, no files left behind, stock untouched
+  ✓ order-number guessing from one address is stopped after 100 tries
+    (1.1 s)
+
+23 of 23 checks passed

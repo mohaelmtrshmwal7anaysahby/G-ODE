@@ -1,0 +1,146 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>GÉODE · Admin</title>
+<style>body{font:14px system-ui;margin:0;padding:24px;background:#f2ede2;color:#1c1b18}h2{margin:32px 0 12px;font-weight:500}table{border-collapse:collapse;width:100%;background:#fff}td,th{border:1px solid #ddd;padding:8px;text-align:left;vertical-align:top}input,select,textarea{font:inherit;padding:6px;width:100%;box-sizing:border-box}button{padding:10px 18px;background:#1c1b18;color:#f2ede2;border:0;cursor:pointer;margin-top:12px}.w{overflow-x:auto}table:has(#p) tr>:nth-child(2){display:none}a{color:inherit}
+#login{max-width:340px;margin:12vh auto;background:#fff;padding:28px;border:1px solid #ddd}#login h1{margin:0 0 16px;font-weight:500;font-size:22px}#login label{display:block;margin:10px 0 4px;color:#665}#login button{width:100%}#le{color:#a33;min-height:1.2em;margin:10px 0 0}
+#app{display:none}.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.top a.out{font-size:13px;color:#665;cursor:pointer}</style>
+<form id="login"><h1>Admin</h1><label for="em">Email</label><input id="em" type="email" autocomplete="username" required><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required><button id="lb">Log in</button><p id="le" role="alert"></p></form>
+<div id="app">
+<div class="top"><h1>Orders (<span id="oc">…</span>) <button id="rf" style="margin:0 0 0 12px;padding:6px 12px;font-size:13px">Refresh</button></h1><a class="out" id="lo">Log out</a></div>
+<p id="bulk" style="display:none;background:#fff4e5;border:1px solid #e0b070;padding:10px 12px">
+ <b id="bn">0</b> selected · <button id="bc" style="margin:0 8px;padding:6px 12px;font-size:13px;background:#a33">Cancel selected (fake receipts)</button><a href="#" id="bx">Clear selection</a>
+ <span style="display:block;color:#665;font-size:12px;margin-top:4px">Cancelling marks the payment rejected and puts the pieces back on sale straight away. Tip: tick the box in the header to select every order whose receipt is still to check.</span></p>
+<p><a href="#" id="csv1">Export orders (CSV)</a> · <a href="#" id="csv2">Production summary by size (CSV)</a></p>
+<div class="w"><table><thead><tr><th><input type="checkbox" id="ba" title="Select all orders with a receipt to check" aria-label="Select all orders with a receipt to check"><th>Ref<th>Date<th>Customer<th>Items<th>Total<th>Note<th>Payment<th>Status<tbody id="o"></table></div>
+<h2>Products</h2><div class="w"><table><thead><tr><th>ID<th>Drop<th>Name<th>Tag<th>Price (EGP)<th>Stock by size<th>Description<th>Fit line<th>Image<th>Details<tbody id="p"></table></div><button id="add">Add product</button> <button id="save">Save products</button>
+<h2>Last 30 days <button id="st" style="margin:0 0 0 12px;padding:6px 12px;font-size:13px">Refresh</button></h2><p style="color:#665;margin-top:-6px">Anonymous counts (no cookies, nothing personal). Page views, then the buying steps.</p><div class="w"><table><tbody id="stt"></table></div>
+</div>
+<dialog id="dt" style="max-width:min(980px,96vw);width:100%;border:0;padding:20px;background:#f2ede2"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><b id="dtn">Details</b><button id="dtx" style="margin:0">Done</button></div>
+<p style="margin:8px 0 14px;color:#665">Click <b>Add detail</b>, then click the photo where it is (for example the print, the cuffs, the stitching). Up to 6. Customers see a thin line from that spot to your text. Then press “Done” and “Save products”.</p>
+<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:start"><div id="dti" style="position:relative;cursor:crosshair;background:#ddd"></div><div><div id="dtl"></div><button id="dta">Add detail</button></div></div></dialog>
+<div id="toast" style="position:fixed;bottom:16px;left:50%;transform:translateX(-50%);color:#f2ede2;padding:10px 18px;display:none;font:14px system-ui;z-index:9"></div>
+<script type="module">
+// v15: the admin page talks to Supabase directly. Login = a Supabase user that is listed in private.admins (see GUIDE).
+const BASE=(import.meta.env.VITE_SUPABASE_URL||"").replace(/\/$/,""),KEY=import.meta.env.VITE_SUPABASE_KEY||"";
+const $=s=>document.querySelector(s),E=(t,x)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;return e},SZ=["S","M","L","XL"];
+const say=(t,bad)=>{const e=$("#toast");e.textContent=t;e.style.background=bad?"#a33":"#1c1b18";e.style.display="block";clearTimeout(say.t);say.t=setTimeout(()=>e.style.display="none",4500)};
+// ---- login session (kept only in this browser tab; closes with it)
+let S=null;try{S=JSON.parse(sessionStorage.sb||"null")}catch{}
+const keep=d=>{S={a:d.access_token,r:d.refresh_token,x:Date.now()+(d.expires_in||3600)*1e3-6e4};try{sessionStorage.sb=JSON.stringify(S)}catch{}};
+const auth=async(grant,body)=>{const r=await fetch(`${BASE}/auth/v1/token?grant_type=${grant}`,{method:"POST",headers:{apikey:KEY,"Content-Type":"application/json"},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error_description||d.msg||d.message||"Login failed");keep(d)};
+async function token(){if(!S)throw new Error("login");if(Date.now()>S.x){try{await auth("refresh_token",{refresh_token:S.r})}catch{out();throw new Error("login")}}return S.a}
+const HA=async(x={})=>({apikey:KEY,Authorization:"Bearer "+await token(),...x});
+function out(msg){S=null;try{sessionStorage.removeItem("sb")}catch{}$("#app").style.display="none";$("#login").style.display="block";$("#le").textContent=msg||""}
+// R(): one database call; returns the answer, or {error} (never throws)
+async function R(fn,args={}){try{const x=await fetch(`${BASE}/rest/v1/rpc/${fn}`,{method:"POST",headers:await HA({"Content-Type":"application/json"}),body:JSON.stringify(args)}),d=await x.json().catch(()=>null);
+  if(x.status===401||x.status===403){out("Please log in again (only shop admins can open this page).");return{error:"Login required"}}
+  if(!x.ok)return{error:(d&&d.message)||("Server error "+x.status)};return d}catch(e){return{error:e.message==="login"?"Login required":"No connection: "+e.message}}}
+$("#login").onsubmit=async e=>{e.preventDefault();$("#lb").disabled=true;$("#le").textContent="";
+  try{await auth("password",{email:$("#em").value.trim(),password:$("#pw").value});const ok=await R("is_admin");
+    if(ok!==true){out("This account is not a shop admin. Add it in Supabase (see the guide, step 4).");return}start()}
+  catch(e){$("#le").textContent=e.message==="Invalid login credentials"?"Wrong email or password.":e.message}finally{$("#lb").disabled=false}};
+$("#lo").onclick=()=>out();
+// phone photos are 3-10 MB: shrink to max 2000px JPEG before uploading (faster for customers too)
+async function shrink(f){if(f.size<=1.2e6)return f;
+ try{const bm=await createImageBitmap(f),k=Math.min(1,2000/Math.max(bm.width,bm.height)),c=document.createElement("canvas");c.width=Math.round(bm.width*k);c.height=Math.round(bm.height*k);
+  const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.drawImage(bm,0,0,c.width,c.height);
+  const b=await new Promise(r=>c.toBlob(r,"image/jpeg",.86));return b&&b.size<f.size?b:f}catch{return f}}
+// product photos go to the public "media" storage (only admins may upload); returns the photo's public address
+async function upload(f){const b=await shrink(f),t=b.type||f.type,x={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}[t];if(!x)throw new Error("Use a JPG, PNG or WebP image.");
+ const n=[...crypto.getRandomValues(new Uint8Array(8))].map(v=>v.toString(16).padStart(2,"0")).join("")+"."+x;
+ const r=await fetch(`${BASE}/storage/v1/object/media/${n}`,{method:"POST",headers:await HA({"Content-Type":t,"Cache-Control":"max-age=31536000"}),body:b});
+ if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.message||d.error||("Error "+r.status))}return `${BASE}/storage/v1/object/public/media/${n}`}
+// receipts are private: ask for a link that works for 10 minutes
+async function openReceipt(ref){const w=open("","_blank");try{const n=await R("admin_receipt",{ref});if(typeof n!=="string"||!n)throw new Error(n&&n.error||"No receipt");
+  const r=await fetch(`${BASE}/storage/v1/object/sign/receipts/${n}`,{method:"POST",headers:await HA({"Content-Type":"application/json"}),body:JSON.stringify({expiresIn:600})}),d=await r.json().catch(()=>({}));
+  if(!r.ok||!d.signedURL)throw new Error(d.message||("Error "+r.status));w.location=`${BASE}/storage/v1${d.signedURL}`}catch(e){w&&w.close();say("Could not open the receipt: "+e.message,1)}}
+let LAST=[];const SEL=new Set();
+// v15.4: select orders and cancel them together (for a burst of fake orders)
+const bulkUi=()=>{$("#bn").textContent=SEL.size;$("#bulk").style.display=SEL.size?"block":"none";document.querySelectorAll("#o input[data-ref]").forEach(c=>c.checked=SEL.has(c.dataset.ref))};
+$("#ba").onchange=e=>{SEL.clear();if(e.target.checked)LAST.filter(o=>o.status!=="cancelled"&&o.payStatus==="review").forEach(o=>SEL.add(o.ref));bulkUi()};
+$("#bx").onclick=e=>{e.preventDefault();SEL.clear();$("#ba").checked=false;bulkUi()};
+$("#bc").onclick=async()=>{const refs=[...SEL];if(!refs.length)return;
+  if(!confirm(`Cancel ${refs.length} order${refs.length>1?"s":""}?\n\n${refs.slice(0,20).join(", ")}${refs.length>20?" …":""}\n\nTheir pieces go back on sale now. Do this only for orders you are sure are not real.`))return;
+  $("#bc").disabled=true;const r=await R("admin_cancel_many",{refs});$("#bc").disabled=false;
+  if(r.error){say("NOT cancelled: "+r.error,1);return}say(r.cancelled+" order"+(r.cancelled===1?"":"s")+" cancelled ✓, pieces back on sale");SEL.clear();$("#ba").checked=false;await orders();if(!dirty)products()};
+async function orders(){const L=await R("admin_orders"),t=$("#o");
+ if(!Array.isArray(L)){$("#oc").textContent="!";say("Could not load orders: "+(L.error||"unknown error"),1);return}
+ LAST=L;$("#oc").textContent=L.length;t.replaceChildren();
+ L.slice().reverse().forEach(r=>{const tr=E("tr"),cb=E("input"),ct=E("td");cb.type="checkbox";cb.dataset.ref=r.ref;cb.disabled=r.status==="cancelled";cb.setAttribute("aria-label","Select "+r.ref);
+  cb.onchange=()=>{cb.checked?SEL.add(r.ref):SEL.delete(r.ref);bulkUi()};ct.append(cb);tr.append(ct);tr.append(E("td",r.ref),E("td",new Date(r.created).toLocaleString()));
+  const c=E("td",r.name+" · "+r.year+" · ");if(r.phone){const a=E("a",r.phone);a.href="https://wa.me/"+r.phone.replace(/^\+/,"").replace(/^0/,"20");a.target="_blank";c.append(a)}tr.append(c);
+  tr.append(E("td",r.items.map(i=>i.name+" ("+i.size+")").join(", ")),E("td",r.total),E("td",r.note));
+  const pt=E("td");
+  if(r.pay!=="instapay")pt.textContent="Cash (older order)";
+  else{pt.style.minWidth="150px";pt.append(E("div","InstaPay"));
+   const ps=E("select");ps.style.marginTop="4px";[["awaiting","Awaiting transfer"],["review","Receipt to check"],["verified","Paid ✓"],["rejected","Rejected"]].forEach(([v,t])=>{const o=E("option",t);o.value=v;o.selected=v===r.payStatus;ps.append(o)});
+   ps.onchange=async()=>{ps.disabled=true;
+    try{const d=await R("admin_set_pay",{ref:r.ref,pay_status:ps.value});if(d.error)throw new Error(d.error);say(r.ref+" payment → "+ps.options[ps.selectedIndex].text+" saved ✓")}
+    catch(e){say("NOT saved for "+r.ref+": "+e.message,1);orders()}finally{ps.disabled=false}};
+   pt.append(ps);
+   if(r.receipt){const a=E("a","View receipt");a.href="#";a.style.cssText="display:block;margin-top:6px";a.onclick=e=>{e.preventDefault();openReceipt(r.ref)};pt.append(a)}
+   if(r.payRef)pt.append(E("div","Ref: "+r.payRef));
+   if(r.holdUntil&&r.payStatus!=="review")pt.append(E("div","Held until "+new Date(r.holdUntil).toLocaleString()))}
+  tr.append(pt);
+  const s=E("select");["new","confirmed","ready","delivered","cancelled"].forEach(v=>{const o=E("option",v);o.selected=v===r.status;s.append(o)});
+  s.onchange=async()=>{s.disabled=true;
+    try{const d=await R("admin_set_status",{ref:r.ref,status:s.value});if(d.error)throw new Error(d.error);say(r.ref+" → "+s.value+" saved ✓ (customers see it on /track)");if(!dirty)products()}
+    catch(e){say("NOT saved for "+r.ref+": "+e.message,1);orders()}finally{s.disabled=false}};
+  const d=E("td");d.append(s);tr.append(d);t.append(tr)});
+ for(const k of [...SEL])if(!L.some(o=>o.ref===k&&o.status!=="cancelled"))SEL.delete(k);bulkUi()}
+const cell=(tr,k,p,type)=>{const td=E("td"),i=E(type==="textarea"?"textarea":"input");i.value=p[k];i.dataset.k=k;if(type==="number")i.type="number";td.append(i);tr.append(td)};
+let dirty=false;const DR=["kasr-al-ainy"];
+async function products(){const L=await R("admin_products"),t=$("#p");if(!Array.isArray(L)){say("Could not load products: "+(L.error||"unknown error"),1);return}dirty=false;t.replaceChildren();
+ L.forEach(p=>{const tr=E("tr");tr.dataset.id=p.id;tr.append(E("td","#"+p.id));{const td=E("td"),s=E("select");s.dataset.k="drop";[...new Set([...DR,p.drop])].forEach(v=>{const o=E("option",v);o.value=v;o.selected=v===p.drop;s.append(o)});td.append(s);tr.append(td)}cell(tr,"name",p);cell(tr,"tag",p);cell(tr,"price",p,"number");
+  const sz=E("td");sz.style.minWidth="130px";SZ.forEach(z=>{const l=E("label",z+" ");l.style.cssText="display:flex;align-items:center;gap:6px;margin-bottom:4px";const i=E("input");i.type="number";i.min=0;i.value=p.sizes[z];i.dataset.s=z;i.dataset.base=p.sizes[z];i.style.width="70px";l.append(i);sz.append(l)});tr.append(sz);
+  cell(tr,"desc",p,"textarea");
+  {cell(tr,"fit",{fit:p.fit||""},"textarea");const f=tr.lastChild.firstChild;f.placeholder="e.g. Model 180 cm, wears M. Relaxed fit; size down for a closer fit.";f.maxLength=160}
+  const td=E("td"),im=E("input"),fi=E("input"),th=E("img");im.type="hidden";im.dataset.k="image";im.value=p.image||"";fi.type="file";fi.accept="image/jpeg,image/png,image/webp";
+  th.style.cssText="width:56px;height:70px;object-fit:cover;display:block;margin-bottom:6px;background:#eee";if(p.image)th.src=p.image;
+  fi.onchange=async()=>{const f=fi.files[0];if(!f)return;say("Uploading image…");
+    try{const url=await upload(f);im.value=url;th.src=url;dirty=true;say("Image uploaded ✓ — now press “Save products”")}
+    catch(e){say("Upload failed: "+e.message,1)}};
+  td.append(th,fi,im);tr.append(td);
+  {const td=E("td"),h=E("input"),b=E("button");h.type="hidden";h.dataset.k="details";h.value=JSON.stringify(p.details||[]);b.type="button";b.style.marginTop="0";
+   const lab=()=>b.textContent="Edit ("+JSON.parse(h.value).length+")";lab();b.onclick=()=>details(p,h,im,lab);td.append(b,h);tr.append(td)}
+  t.append(tr)})}
+// detail callouts editor: points are stored as fractions of the photo, so they stay put on any screen size
+function details(p,h,im,lab){const D=JSON.parse(h.value||"[]"),box=$("#dti"),L=$("#dtl");let act=-1;$("#dtn").textContent="Details · "+(p.name||"#"+p.id);box.replaceChildren();
+ if(!im.value){box.style.cursor="default";box.append(E("p","Upload this product's photo first (Image column), then come back here."));}else{box.style.cursor="crosshair";const g=E("img");g.src=im.value;g.style.cssText="width:100%;display:block";box.append(g)}
+ const draw=()=>{box.querySelectorAll("i").forEach(x=>x.remove());L.replaceChildren();
+  D.forEach((d,n)=>{const pin=E("i",String(n+1));pin.style.cssText=`position:absolute;left:${d.x*100}%;top:${d.y*100}%;transform:translate(-50%,-50%);width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font:600 12px system-ui;font-style:normal;color:#fff;background:${n===act?"#a33":"#1c1b18"};box-shadow:0 0 0 3px #fff`;box.append(pin);
+   const r=E("div");r.style.cssText=`border:1px solid ${n===act?"#a33":"#ccc"};background:#fff;padding:10px;margin-bottom:10px`;r.onclick=()=>{if(act!==n){act=n;draw()}};
+   const t=E("input"),x=E("textarea"),rm=E("button","Remove");t.placeholder="Title, e.g. 400 gsm fleece";t.maxLength=40;t.value=d.t||"";x.placeholder="One line, e.g. Brushed inside, heavy enough to hold its shape.";x.maxLength=160;x.rows=2;x.value=d.d||"";
+   t.oninput=()=>d.t=t.value;x.oninput=()=>d.d=x.value;rm.type="button";rm.style.cssText="margin-top:6px;padding:4px 10px;background:none;color:#a33;border:1px solid #a33";rm.onclick=e=>{e.stopPropagation();D.splice(n,1);act=-1;draw()};
+   const cu=E("label","Close-up photo (optional): "),cf=E("input"),ct=E("img");cu.style.cssText="display:block;font-size:12px;color:#665;margin-top:6px";cf.type="file";cf.accept="image/jpeg,image/png,image/webp";ct.style.cssText="width:48px;height:48px;object-fit:cover;vertical-align:middle;margin-right:6px;"+(d.img?"":"display:none");if(d.img)ct.src=d.img;
+   cf.onclick=e=>e.stopPropagation();cf.onchange=async()=>{const f=cf.files[0];if(!f)return;say("Uploading close-up…");try{const url=await upload(f);d.img=url;ct.src=url;ct.style.display="";say("Close-up uploaded ✓ — press Done, then “Save products”")}catch(e){say("Upload failed: "+e.message,1)}};
+   cu.prepend(ct);cu.append(cf);
+   r.append(E("b",(n+1)+". "+(n===act?"click the photo to place it":"")),t,x,cu,rm);L.append(r)});
+  $("#dta").disabled=D.length>=6};
+ box.onclick=e=>{if(act<0||!im.value)return;const r=box.querySelector("img").getBoundingClientRect();D[act].x=Math.round((e.clientX-r.left)/r.width*1000)/1000;D[act].y=Math.round((e.clientY-r.top)/r.height*1000)/1000;draw()};
+ $("#dta").onclick=()=>{if(D.length>=6)return;D.push({x:.5,y:.5,t:"",d:""});act=D.length-1;draw();L.lastChild?.querySelector("input")?.focus()};
+ $("#dtx").onclick=()=>{const v=D.filter(d=>d.t.trim());h.value=JSON.stringify(v);dirty=true;lab();$("#dt").close();if(v.length)say("Details set ✓ — now press “Save products”")};
+ draw();$("#dt").showModal()}
+$("#p").addEventListener("input",()=>dirty=true);
+$("#save").onclick=async()=>{const L=[...$("#p").rows].map(r=>{const o={id:+r.dataset.id,sizes:{},base:{}};
+  r.querySelectorAll("[data-k]").forEach(i=>o[i.dataset.k]=i.value);r.querySelectorAll("[data-s]").forEach(i=>{o.sizes[i.dataset.s]=i.value;o.base[i.dataset.s]=i.dataset.base});return o});
+ const r=await R("admin_save_products",{list:L});say(r.ok?"Products saved ✓":"Error saving: "+(r.error||"unknown"),!r.ok);if(r.ok)products()};
+$("#add").onclick=async()=>{const r=await R("admin_add_product");if(r.error)say("Could not add: "+r.error,1);products()};
+$("#rf").onclick=()=>orders();
+// CSV exports (Excel-safe: UTF-8 BOM, quoted, formula characters neutralised), made here from the loaded orders
+const csv=rows=>"﻿"+rows.map(r=>r.map(v=>{v=String(v??"");if(/^[=+\-@\t\r]/.test(v))v="'"+v;return /[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(",")).join("\r\n");
+const dl=(name,rows)=>{const a=E("a");a.href=URL.createObjectURL(new Blob([csv(rows)],{type:"text/csv;charset=utf-8"}));a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1e3)};
+$("#csv1").onclick=async e=>{e.preventDefault();await orders();dl("orders.csv",[["Order","Date","Name","Phone","Year","Note","Items","Total (EGP)","Status","Payment","Payment status","Payment reference"],
+  ...LAST.map(o=>[o.ref,o.created,o.name,o.phone,o.year,o.note,o.items.map(i=>i.name+" ("+i.size+")").join("; "),o.total,o.status,o.pay,o.payStatus,o.payRef])])};
+$("#csv2").onclick=async e=>{e.preventDefault();await orders();const m=new Map();
+  LAST.filter(o=>o.status!=="cancelled").forEach(o=>o.items.forEach(i=>{const k=i.id+"|"+i.size;const v=m.get(k)||{id:i.id,name:i.name,size:i.size,n:0};v.n++;m.set(k,v)}));
+  dl("production-summary.csv",[["Product","Size","Quantity"],...[...m.values()].sort((a,b)=>a.id-b.id||SZ.indexOf(a.size)-SZ.indexOf(b.size)).map(x=>[x.name,x.size,x.n])])};
+async function stats(){const d=await R("admin_stats");if(!d.events)return;const e=d.events,o=d.orders||{},n=k=>e[k]||0,pc=(a,b)=>b?Math.round(a/b*100)+"%":"–",t=$("#stt");t.replaceChildren();
+ [["Home page views",n("home")],["Collection page views",n("collection")],["Product page views",n("product")],["Visits that started on a product page",n("land_product")+" of "+(n("land_home")+n("land_collection")+n("land_product")+n("land_other"))],
+  ["Added to bag",n("add")+" ("+pc(n("add"),n("product"))+" of product views)"],["Opened the details form",n("details")+" ("+pc(n("details"),n("add"))+" of adds)"],["Reached payment",n("pay")+" ("+pc(n("pay"),n("details"))+" of forms)"],["Orders placed (with receipt)",n("order")+" ("+pc(n("order"),n("pay"))+" of payment screens)"],
+  ["Orders in the last 30 days",String(o.n||0)],["Rejected receipts released after 24 h",String(o.expired||0)]].forEach(([k,v])=>{const tr=E("tr");tr.append(E("th",k),E("td",String(v)));t.append(tr)})}
+$("#st").onclick=stats;
+let timer=0;
+function start(){$("#login").style.display="none";$("#app").style.display="block";orders();products();stats();
+ clearInterval(timer);timer=setInterval(()=>{if(S&&!document.hidden&&document.activeElement?.tagName!=="SELECT")orders()},20000)} // new orders appear by themselves
+if(!BASE||!KEY)out("This page is not connected to Supabase yet (VITE_SUPABASE_URL / VITE_SUPABASE_KEY missing in Cloudflare Pages settings).");
+else if(S)R("is_admin").then(ok=>ok===true?start():out());else out();
+</script>
